@@ -1,0 +1,6 @@
+{
+  "name": "AHADU BINGO — አሀዱ ቢንጎ",
+  "description": "Real-time multiplayer 1–75 American Bingo for up to 200 players per room with automatic Amharic voice calling and Telegram Mini App support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
