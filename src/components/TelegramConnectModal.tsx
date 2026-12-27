@@ -52,7 +52,7 @@ export function TelegramConnectModal({
     const shareTarget = tgDeepLink || directRoomUrl;
     const ok = shareViaTelegram(
       shareTarget,
-      `አሀዱ ቢንጎ (AHADU BINGO) — Room ${roomId} ላይ ይቀላቀሉ! እስከ 200 ተጫዋቾች በአንድ ጊዜ።`
+      `አሃዱ ቢንጎ (AHADU BINGO) — Room ${roomId} ላይ ይቀላቀሉ! እስከ 200 ተጫዋቾች በአንድ ጊዜ።`
     );
     if (!ok) {
       copyText(shareTarget, 'share');
@@ -66,7 +66,7 @@ export function TelegramConnectModal({
       aria-modal="true"
       aria-labelledby="tg-modal-title"
     >
-      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#1C1928] border border-white/10 shadow-2xl p-5 sm:p-6 max-h-[88vh] overflow-y-auto ahadu-scroll">
+      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#10472E] border border-white/15 shadow-2xl p-5 sm:p-6 max-h-[88vh] overflow-y-auto ahadu-scroll">
         <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-4 sm:hidden" />
 
         <div className="flex items-start justify-between gap-4 mb-5">
@@ -103,7 +103,7 @@ export function TelegramConnectModal({
                 type="text"
                 readOnly
                 value={directRoomUrl}
-                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#13111C] border border-white/10 text-xs text-[#FBF9F5]/90 font-mono truncate focus:outline-none"
+                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#0B3D26] border border-white/15 text-xs text-[#FBF9F5]/90 font-mono truncate focus:outline-none"
               />
               <button
                 type="button"
@@ -136,7 +136,7 @@ export function TelegramConnectModal({
                   href={tgDeepLink}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#13111C] border border-white/10 text-xs text-[#93C5FD] font-mono flex items-center gap-2 truncate hover:border-[#93C5FD]/40"
+                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#0B3D26] border border-white/15 text-xs text-[#93C5FD] font-mono flex items-center gap-2 truncate hover:border-[#93C5FD]/40"
                 >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{tgDeepLink}</span>

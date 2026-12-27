@@ -7,6 +7,7 @@ export type RoomStatus = 'LOBBY' | 'PLAYING' | 'PAUSED' | 'WINNER';
 
 export const BINGO_LETTERS: BingoLetter[] = ['B', 'I', 'N', 'G', 'O'];
 export const MAX_PLAYERS_PER_ROOM = 200;
+export const TOTAL_CARTELAS = 200;
 export const FREE_CELL_VALUE = 0;
 
 export const BINGO_RANGES: Record<BingoLetter, [number, number]> = {
@@ -20,6 +21,12 @@ export const BINGO_RANGES: Record<BingoLetter, [number, number]> = {
 // 5x5 matrix indexed as card[row][col], where card[2][2] === 0 (FREE)
 export type BingoCard = number[][];
 
+export interface TakenCard {
+  cardNumber: number;
+  playerId: string;
+  playerName: string;
+}
+
 export interface PublicPlayer {
   id: string;
   name: string;
@@ -27,6 +34,7 @@ export interface PublicPlayer {
   photoUrl?: string;
   isTelegram: boolean;
   isHost: boolean;
+  cardNumber: number;
   markedCount: number;
   oneAway: boolean;
   wins: number;
@@ -37,6 +45,7 @@ export interface WinnerEntry {
   playerId: string;
   playerName: string;
   username?: string;
+  cardNumber: number;
   card: BingoCard;
   winningCells: Array<[number, number]>;
   pattern: WinPattern;
@@ -66,11 +75,13 @@ export interface RoomSnapshot {
   currentNumber: number | null;
   nextCallAt: number | null;
   players: PublicPlayer[];
+  takenCards: TakenCard[];
   winners: WinnerEntry[];
   recentWinners: Array<{
     roundNumber: number;
     playerName: string;
     username?: string;
+    cardNumber: number;
     pattern: WinPattern;
     totalCalled: number;
     wonAt: number;
@@ -80,6 +91,7 @@ export interface RoomSnapshot {
     name: string;
     username?: string;
     isHost: boolean;
+    cardNumber: number;
     card: BingoCard;
     markedNumbers: number[];
     wins: number;
@@ -97,6 +109,7 @@ export type ClientMessage =
       isTelegram?: boolean;
       initData?: string;
     }
+  | { type: 'select_card'; cardNumber: number }
   | { type: 'reroll_card' }
   | { type: 'update_settings'; settings: Partial<RoomSettings> }
   | { type: 'start_game' }
@@ -110,6 +123,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'room:state'; snapshot: RoomSnapshot }
+  | { type: 'room:cards'; takenCards: TakenCard[] }
   | {
       type: 'game:number_called';
       number: number;
@@ -129,7 +143,7 @@ export type ServerMessage =
       winners: WinnerEntry[];
       recentWinners: RoomSnapshot['recentWinners'];
     }
-  | { type: 'player:card'; card: BingoCard; markedNumbers: number[] }
+  | { type: 'player:card'; cardNumber: number; card: BingoCard; markedNumbers: number[] }
   | { type: 'player:roster'; players: PublicPlayer[]; playerCount: number; hostId: string | null }
   | { type: 'error'; code: string; message: string; messageAm: string }
   | { type: 'notice'; message: string; messageAm: string };
@@ -210,15 +224,32 @@ export const WIN_PATTERN_LABELS: Record<WinPattern, { en: string; am: string }> 
 };
 
 export function generateBingoCard(): BingoCard {
+  return generateCardForNumber(Math.floor(Math.random() * 1_000_000) + 1);
+}
+
+// Deterministic seeded PRNG (mulberry32) so cartela #1–#200 always map to the same 5x5 card.
+function createSeededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function generateCardForNumber(cardNumber: number): BingoCard {
+  const safeNum = Math.max(1, Math.floor(cardNumber));
+  const rand = createSeededRandom(safeNum * 2654435761);
+
   const cols: number[][] = BINGO_LETTERS.map((letter) => {
     const [min, max] = BINGO_RANGES[letter];
     const pool: number[] = [];
     for (let i = min; i <= max; i++) {
       pool.push(i);
     }
-    // Fisher-Yates shuffle
     for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(rand() * (i + 1));
       const tmp = pool[i];
       pool[i] = pool[j];
       pool[j] = tmp;

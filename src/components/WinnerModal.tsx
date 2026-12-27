@@ -69,7 +69,7 @@ export function WinnerModal({
       aria-modal="true"
       aria-labelledby="winner-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto ahadu-scroll rounded-3xl bg-[#1C1928] border border-[#F2B705]/35 shadow-2xl shadow-black/60 p-5 sm:p-6">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto ahadu-scroll rounded-3xl bg-[#10472E] border border-[#F2B705]/35 shadow-2xl shadow-black/60 p-5 sm:p-6">
         <div className="flex items-start justify-between gap-4 mb-5">
           <div className="flex items-center gap-3">
             <div className="h-12 w-12 rounded-2xl bg-[#F2B705] text-[#16141F] flex items-center justify-center shrink-0">
@@ -109,8 +109,9 @@ export function WinnerModal({
                     {winner.playerId === yourPlayerId ? ' (You)' : ''}
                   </p>
                   <p className="text-xs text-[#FBF9F5]/65 truncate">
-                    {winner.username ? `@${winner.username} · ` : ''}
-                    Winning Ball: {getAmharicCallPhrase(winner.winningNumber)}
+                    ካርቴላ #{winner.cardNumber}
+                    {winner.username ? ` · @${winner.username}` : ''} ·{' '}
+                    {getAmharicCallPhrase(winner.winningNumber)}
                   </p>
                 </div>
                 {winner.winningNumber > 0 && <BingoBall number={winner.winningNumber} size="sm" />}

@@ -9,7 +9,8 @@ import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   MAX_PLAYERS_PER_ROOM,
-  generateBingoCard,
+  TOTAL_CARTELAS,
+  generateCardForNumber,
   evaluateCardWin,
   getCardNumbers,
   getAmharicCallPhrase,
@@ -20,9 +21,23 @@ import {
   type RoomSnapshot,
   type RoomStatus,
   type ServerMessage,
+  type TakenCard,
   type WinnerEntry,
   type WinPattern,
 } from './src/shared/bingo.ts';
+import {
+  WalletError,
+  createDeposit,
+  createWithdrawal,
+  getWalletSummary,
+} from './src/server/walletStore.ts';
+import {
+  configureTelegramBot,
+  getBotStatus,
+  handleTelegramUpdate,
+  isBotConfigured,
+  type TelegramUpdate,
+} from './src/server/telegramBot.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_ROOM_ID = 'AHADU-1';
@@ -54,6 +69,7 @@ interface PlayerRecord {
   username?: string;
   photoUrl?: string;
   isTelegram: boolean;
+  cardNumber: number;
   card: BingoCard;
   markedNumbers: Set<number>;
   wins: number;
@@ -115,7 +131,7 @@ function getOrCreateRoom(roomId: string): RoomState {
 
   const room: RoomState = {
     id,
-    name: id === DEFAULT_ROOM_ID ? 'አሀዱ ዋና አዳራሽ' : `Room ${id}`,
+    name: id === DEFAULT_ROOM_ID ? 'አሃዱ ዋና አዳራሽ' : `Room ${id}`,
     status: 'LOBBY',
     roundNumber: 1,
     hostId: null,
@@ -199,6 +215,50 @@ function broadcast(room: RoomState, payload: ServerMessage): void {
   }
 }
 
+function buildTakenCards(room: RoomState): TakenCard[] {
+  const taken: TakenCard[] = [];
+  for (const player of room.players.values()) {
+    if (!player.connected) continue;
+    taken.push({
+      cardNumber: player.cardNumber,
+      playerId: player.id,
+      playerName: player.name,
+    });
+  }
+  taken.sort((a, b) => a.cardNumber - b.cardNumber);
+  return taken;
+}
+
+function getTakenCardNumberSet(room: RoomState, excludePlayerId?: string): Set<number> {
+  const used = new Set<number>();
+  for (const p of room.players.values()) {
+    if (!p.connected) continue;
+    if (excludePlayerId && p.id === excludePlayerId) continue;
+    used.add(p.cardNumber);
+  }
+  return used;
+}
+
+function findAvailableCardNumber(room: RoomState, preferRandom = false): number {
+  const used = getTakenCardNumberSet(room);
+  const available: number[] = [];
+  for (let n = 1; n <= TOTAL_CARTELAS; n++) {
+    if (!used.has(n)) available.push(n);
+  }
+  if (available.length === 0) return 1;
+  if (preferRandom) {
+    return available[Math.floor(Math.random() * available.length)];
+  }
+  return available[0];
+}
+
+function broadcastCards(room: RoomState): void {
+  broadcast(room, {
+    type: 'room:cards',
+    takenCards: buildTakenCards(room),
+  });
+}
+
 function buildPublicPlayers(room: RoomState): PublicPlayer[] {
   const list: PublicPlayer[] = [];
   for (const player of room.players.values()) {
@@ -211,6 +271,7 @@ function buildPublicPlayers(room: RoomState): PublicPlayer[] {
       photoUrl: player.photoUrl,
       isTelegram: player.isTelegram,
       isHost: player.id === room.hostId,
+      cardNumber: player.cardNumber,
       markedCount: player.markedNumbers.size,
       oneAway: room.status === 'PLAYING' && cardEval.oneAwayCells.length > 0,
       wins: player.wins,
@@ -248,6 +309,7 @@ function buildSnapshot(room: RoomState, player: PlayerRecord): RoomSnapshot {
     currentNumber: room.calledNumbers.length > 0 ? room.calledNumbers[room.calledNumbers.length - 1] : null,
     nextCallAt: room.nextCallAt,
     players,
+    takenCards: buildTakenCards(room),
     winners: room.winners.map((w) => ({ ...w })),
     recentWinners: room.recentWinners.slice(0, 10),
     you: {
@@ -255,6 +317,7 @@ function buildSnapshot(room: RoomState, player: PlayerRecord): RoomSnapshot {
       name: player.name,
       username: player.username,
       isHost: player.id === room.hostId,
+      cardNumber: player.cardNumber,
       card: player.card,
       markedNumbers: Array.from(player.markedNumbers),
       wins: player.wins,
@@ -308,6 +371,7 @@ function finalizeWinners(room: RoomState, winners: WinnerEntry[]): void {
       roundNumber: w.roundNumber,
       playerName: w.playerName,
       username: w.username,
+      cardNumber: w.cardNumber,
       pattern: w.pattern,
       totalCalled: w.totalCalled,
       wonAt: w.wonAt,
@@ -393,6 +457,7 @@ function callNextNumber(room: RoomState): void {
         playerId: p.id,
         playerName: p.name,
         username: p.username,
+        cardNumber: p.cardNumber,
         card: p.card,
         winningCells: ev.winningCells,
         pattern: room.settings.winPattern,
@@ -452,11 +517,12 @@ function resetRoomForNextRound(room: RoomState): void {
 
   for (const p of room.players.values()) {
     p.markedNumbers = new Set();
-    // Issue a fresh unique card for every player each new round
-    p.card = generateBingoCard();
+    // Keep players on their selected 1-200 cartela number for the next round
+    p.card = generateCardForNumber(p.cardNumber);
     if (p.connected) {
       sendJson(p.ws, {
         type: 'player:card',
+        cardNumber: p.cardNumber,
         card: p.card,
         markedNumbers: [],
       });
@@ -470,6 +536,7 @@ function resetRoomForNextRound(room: RoomState): void {
     nextCallAt: null,
     settings: { ...room.settings },
   });
+  broadcastCards(room);
   broadcastRoster(room);
 }
 
@@ -557,6 +624,75 @@ async function startServer() {
     res.json({ rooms: list });
   });
 
+  // Server-authoritative Wallet API (balance, deposit, withdraw, history)
+  app.get('/api/wallet/:playerId', (req, res) => {
+    try {
+      const summary = getWalletSummary(req.params.playerId);
+      res.json({ wallet: summary });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load wallet.';
+      res.status(400).json({ error: message, errorAm: 'ዋሌቱን መጫን አልተቻለም።' });
+    }
+  });
+
+  app.post('/api/wallet/deposit', (req, res) => {
+    try {
+      const { playerId, amount, method, account, note } = req.body ?? {};
+      const result = createDeposit({ playerId, amount, method, account, note });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof WalletError) {
+        res.status(400).json({ code: err.code, error: err.message, errorAm: err.messageAm });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Deposit failed.';
+      res.status(500).json({ error: message, errorAm: 'ገቢ ማስገባት አልተቻለም።' });
+    }
+  });
+
+  app.post('/api/wallet/withdraw', (req, res) => {
+    try {
+      const { playerId, amount, method, account, note } = req.body ?? {};
+      const result = createWithdrawal({ playerId, amount, method, account, note });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof WalletError) {
+        res.status(400).json({ code: err.code, error: err.message, errorAm: err.messageAm });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Withdrawal failed.';
+      res.status(500).json({ error: message, errorAm: 'ገንዘብ ማውጣት አልተቻለም።' });
+    }
+  });
+
+  // Telegram Bot API status, webhook registration, and incoming update handler
+  app.get('/api/telegram/bot-status', (_req, res) => {
+    res.json(getBotStatus());
+  });
+
+  app.post('/api/telegram/setup-webhook', async (_req, res) => {
+    const result = await configureTelegramBot();
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.post('/api/telegram/webhook', async (req, res) => {
+    const expectedSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+    if (expectedSecret) {
+      const provided = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+      if (provided !== expectedSecret) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+    }
+
+    res.status(200).json({ ok: true });
+    try {
+      await handleTelegramUpdate((req.body ?? {}) as TelegramUpdate);
+    } catch (err) {
+      console.error('Telegram webhook handler error:', err);
+    }
+  });
+
   // Server-side Amharic Voice TTS endpoint (cached across all 200 players in a room)
   app.post('/api/tts/amharic', async (req, res) => {
     try {
@@ -570,7 +706,7 @@ async function startServer() {
         phrase = 'ቢንጎ! እንኳን ደስ አላችሁ!';
         cacheKey = 'event:winner';
       } else if (rawKind === 'start') {
-        phrase = 'አሀዱ ቢንጎ ተጀምሯል! መልካም እድል!';
+        phrase = 'አሃዱ ቢንጎ ተጀምሯል! መልካም እድል!';
         cacheKey = 'event:start';
       } else {
         const num = Number(rawNumber);
@@ -688,13 +824,15 @@ async function startServer() {
           existingPlayer.isTelegram = Boolean(msg.isTelegram || tgCheck.valid);
           player = existingPlayer;
         } else {
+          const assignedCardNumber = findAvailableCardNumber(room, false);
           player = {
             id: resolvedId,
             name: resolvedName,
             username: resolvedUsername,
             photoUrl: tgCheck.user?.photo_url || msg.photoUrl,
             isTelegram: Boolean(msg.isTelegram || tgCheck.valid),
-            card: generateBingoCard(),
+            cardNumber: assignedCardNumber,
+            card: generateCardForNumber(assignedCardNumber),
             markedNumbers: new Set(),
             wins: 0,
             joinedAt: Date.now(),
@@ -710,6 +848,7 @@ async function startServer() {
         ensureHost(room);
 
         sendJson(ws, { type: 'room:state', snapshot: buildSnapshot(room, player) });
+        broadcastCards(room);
         broadcastRoster(room);
         return;
       }
@@ -730,6 +869,51 @@ async function startServer() {
       switch (msg.type) {
         case 'rename_player': {
           player.name = sanitizePlayerName(msg.name, player.name);
+          broadcastCards(room);
+          broadcastRoster(room);
+          break;
+        }
+
+        case 'select_card': {
+          if (room.status !== 'LOBBY') {
+            sendJson(ws, {
+              type: 'error',
+              code: 'GAME_ACTIVE',
+              message: 'You can only change cartela numbers in the lobby before the round starts.',
+              messageAm: 'ጨዋታው ከተጀመረ በኋላ ካርቴላ መቀየር አይቻልም።',
+            });
+            return;
+          }
+          const requested = Number(msg.cardNumber);
+          if (!Number.isInteger(requested) || requested < 1 || requested > TOTAL_CARTELAS) {
+            sendJson(ws, {
+              type: 'error',
+              code: 'INVALID_CARD',
+              message: `Please pick a card number between 1 and ${TOTAL_CARTELAS}.`,
+              messageAm: `እባክዎ ከ 1 እስከ ${TOTAL_CARTELAS} ያለ ቁጥር ይምረጡ።`,
+            });
+            return;
+          }
+          const takenByOther = getTakenCardNumberSet(room, player.id).has(requested);
+          if (takenByOther) {
+            sendJson(ws, {
+              type: 'error',
+              code: 'CARD_TAKEN',
+              message: `Cartela #${requested} is already taken by another player.`,
+              messageAm: `ካርቴላ #${requested} በሌላ ተጫዋች ተይዟል።`,
+            });
+            return;
+          }
+          player.cardNumber = requested;
+          player.card = generateCardForNumber(requested);
+          player.markedNumbers = new Set();
+          sendJson(ws, {
+            type: 'player:card',
+            cardNumber: player.cardNumber,
+            card: player.card,
+            markedNumbers: [],
+          });
+          broadcastCards(room);
           broadcastRoster(room);
           break;
         }
@@ -744,9 +928,18 @@ async function startServer() {
             });
             return;
           }
-          player.card = generateBingoCard();
+          const nextNum = findAvailableCardNumber(room, true);
+          player.cardNumber = nextNum;
+          player.card = generateCardForNumber(nextNum);
           player.markedNumbers = new Set();
-          sendJson(ws, { type: 'player:card', card: player.card, markedNumbers: [] });
+          sendJson(ws, {
+            type: 'player:card',
+            cardNumber: player.cardNumber,
+            card: player.card,
+            markedNumbers: [],
+          });
+          broadcastCards(room);
+          broadcastRoster(room);
           break;
         }
 
@@ -888,6 +1081,7 @@ async function startServer() {
               playerId: player.id,
               playerName: player.name,
               username: player.username,
+              cardNumber: player.cardNumber,
               card: player.card,
               winningCells: ev.winningCells,
               pattern: room.settings.winPattern,
@@ -911,6 +1105,7 @@ async function startServer() {
       player.connected = false;
       player.ws = null;
       ensureHost(room);
+      broadcastCards(room);
       broadcastRoster(room);
 
       if (player.disconnectTimer) clearTimeout(player.disconnectTimer);
@@ -950,6 +1145,13 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`AHADU BINGO server listening on http://localhost:${PORT}`);
+    if (isBotConfigured()) {
+      void configureTelegramBot().then((result) => {
+        if (!result.ok) {
+          console.warn('Telegram bot auto-setup warnings:', result.errors.join('; '));
+        }
+      });
+    }
   });
 }
 

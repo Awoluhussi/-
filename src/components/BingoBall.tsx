@@ -16,28 +16,28 @@ const LETTER_CLASS: Record<BingoLetter, string> = {
 
 const SIZE_CLASSES: Record<NonNullable<BingoBallProps['size']>, { outer: string; inner: string; letter: string; num: string }> = {
   xs: {
-    outer: 'h-9 w-9',
-    inner: 'h-6 w-6',
-    letter: 'text-[7px] leading-none',
-    num: 'text-[11px] leading-none',
+    outer: 'h-7 w-7 sm:h-8 sm:w-8',
+    inner: 'h-[19px] w-[19px] sm:h-5 sm:w-5',
+    letter: 'text-[6px] leading-none',
+    num: 'text-[9px] sm:text-[10px] leading-none',
   },
   sm: {
-    outer: 'h-12 w-12',
-    inner: 'h-8 w-8',
+    outer: 'h-11 w-11',
+    inner: 'h-7 w-7',
     letter: 'text-[8px] leading-none',
-    num: 'text-sm leading-none',
+    num: 'text-xs leading-none',
   },
   md: {
-    outer: 'h-16 w-16',
-    inner: 'h-11 w-11',
-    letter: 'text-[10px] leading-none',
-    num: 'text-lg leading-none',
+    outer: 'h-14 w-14',
+    inner: 'h-9 w-9',
+    letter: 'text-[9px] leading-none',
+    num: 'text-base leading-none',
   },
   lg: {
-    outer: 'h-24 w-24 sm:h-28 sm:w-28',
-    inner: 'h-16 w-16 sm:h-[74px] sm:w-[74px]',
-    letter: 'text-[11px] sm:text-xs leading-none tracking-wider',
-    num: 'text-3xl sm:text-4xl leading-none',
+    outer: 'h-12 w-12 sm:h-20 sm:w-20',
+    inner: 'h-8 w-8 sm:h-14 sm:w-14',
+    letter: 'text-[7px] sm:text-[10px] leading-none tracking-wider',
+    num: 'text-sm sm:text-2xl leading-none',
   },
 };
 

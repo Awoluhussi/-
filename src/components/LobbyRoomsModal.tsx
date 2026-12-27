@@ -60,7 +60,7 @@ export function LobbyRoomsModal({
       aria-modal="true"
       aria-labelledby="rooms-modal-title"
     >
-      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#1C1928] border border-white/10 shadow-2xl p-5 sm:p-6 max-h-[85vh] overflow-y-auto ahadu-scroll">
+      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#10472E] border border-white/15 shadow-2xl p-5 sm:p-6 max-h-[85vh] overflow-y-auto ahadu-scroll">
         <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-4 sm:hidden" />
 
         <div className="flex items-start justify-between gap-4 mb-5">
@@ -90,7 +90,7 @@ export function LobbyRoomsModal({
             onChange={(e) => setCustomRoom(e.target.value)}
             placeholder="አዲስ Room ኮድ (ምሳሌ: ADDIS-5)"
             maxLength={20}
-            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#13111C] border border-white/10 text-sm text-[#FBF9F5] placeholder:text-[#FBF9F5]/35 focus:outline-none focus:border-[#F2B705]"
+            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#0B3D26] border border-white/15 text-sm text-[#FBF9F5] placeholder:text-[#FBF9F5]/40 focus:outline-none focus:border-[#F2B705]"
           />
           <button
             type="submit"
@@ -121,7 +121,7 @@ export function LobbyRoomsModal({
                   }}
                   className={`w-full min-h-[60px] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border ${
                     isCurrent
-                      ? 'bg-[#242033] border-[#F2B705]/50'
+                      ? 'bg-[#165739] border-[#F2B705]/50'
                       : 'bg-white/[0.03] border-white/5 hover:bg-white/[0.07]'
                   }`}
                 >
