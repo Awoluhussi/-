@@ -13,6 +13,9 @@ import {
   Ticket,
   ChevronDown,
   ChevronUp,
+  Gift,
+  Users,
+  ExternalLink,
 } from 'lucide-react';
 import {
   PAYMENT_METHODS,
@@ -35,6 +38,7 @@ interface WalletModalProps {
   isOpen: boolean;
   playerId: string;
   playerName: string;
+  initData?: string;
   wallet: WalletSummary | null;
   onWalletUpdate: (next: WalletSummary) => void;
   onClose: () => void;
@@ -58,6 +62,7 @@ export function WalletModal({
   isOpen,
   playerId,
   playerName,
+  initData,
   wallet,
   onWalletUpdate,
   onClose,
@@ -74,21 +79,39 @@ export function WalletModal({
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('ALL');
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
+  const [groupLink, setGroupLink] = useState<string | null>(null);
+  const [groupConfigured, setGroupConfigured] = useState(false);
+  const [claimingGroup, setClaimingGroup] = useState(false);
+  const [bonusFeedback, setBonusFeedback] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
     setReceipt(null);
+    setBonusFeedback(null);
     fetch(`/api/wallet/${encodeURIComponent(playerId)}`)
       .then((r) => r.json())
       .then((data: { wallet?: WalletSummary }) => {
         if (data.wallet) onWalletUpdate(data.wallet);
       })
       .catch(() => {});
+    fetch('/api/telegram/bot-status')
+      .then((r) => r.json())
+      .then((data: { groupConfigured?: boolean; groupLink?: string | null }) => {
+        setGroupConfigured(Boolean(data.groupConfigured));
+        setGroupLink(data.groupLink || null);
+      })
+      .catch(() => {});
   }, [isOpen, playerId, onWalletUpdate]);
 
   const methodInfo = useMemo(() => getPaymentMethodInfo(method), [method]);
   const balance = wallet?.balance ?? 0;
+  const welcomeGranted = Boolean(
+    wallet?.welcomeBonusGranted || wallet?.transactions.some((tx) => tx.reference.startsWith('AH-BNS-'))
+  );
+  const groupGranted = Boolean(
+    wallet?.groupBonusGranted || wallet?.transactions.some((tx) => tx.reference.startsWith('AH-GRP-'))
+  );
 
   const filteredTransactions = useMemo(() => {
     const txs = wallet?.transactions ?? [];
@@ -113,6 +136,48 @@ export function WalletModal({
       setTimeout(() => setCopiedRef(null), 1800);
     } catch {
       // Clipboard unavailable
+    }
+  };
+
+  const handleClaimGroupBonus = async () => {
+    setBonusFeedback(null);
+    setClaimingGroup(true);
+    try {
+      const resp = await fetch('/api/wallet/claim-group-bonus', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId, initData }),
+      });
+      const data = (await resp.json()) as {
+        granted?: boolean;
+        wallet?: WalletSummary;
+        error?: string;
+        errorAm?: string;
+        groupLink?: string | null;
+      };
+      if (data.groupLink) setGroupLink(data.groupLink);
+      if (data.wallet) onWalletUpdate(data.wallet);
+      if (!resp.ok || !data.granted) {
+        triggerHaptic('error');
+        setBonusFeedback({
+          text: data.errorAm || data.error || 'የግሩፕ ቦነስ ማረጋገጥ አልተቻለም።',
+          tone: 'err',
+        });
+        return;
+      }
+      triggerHaptic('win');
+      setBonusFeedback({
+        text: `🎉 +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር የግሩፕ ቦነስ ተጨምሯል!`,
+        tone: 'ok',
+      });
+    } catch {
+      triggerHaptic('error');
+      setBonusFeedback({
+        text: 'ከሰርቨሩ ጋር መገናኘት አልተቻለም። እንደገና ይሞክሩ።',
+        tone: 'err',
+      });
+    } finally {
+      setClaimingGroup(false);
     }
   };
 
@@ -296,6 +361,79 @@ export function WalletModal({
             </div>
           </div>
 
+          {/* 20 + 20 ETB Bonus Cards (Sign-Up & Telegram Group Join) */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-[#0B3D26] border border-emerald-400/25 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-[#FBF9F5]/80 flex items-center gap-1 truncate">
+                  <Gift className="h-3.5 w-3.5 text-[#FACC15] shrink-0" />
+                  <span>ምዝገባ</span>
+                </span>
+                <span className="text-[11px] font-black text-[#FACC15] tabular-nums shrink-0">
+                  +{WALLET_LIMITS.WELCOME_BONUS_ETB}
+                </span>
+              </div>
+              <p className="text-[10.5px] font-bold text-emerald-300 flex items-center gap-1">
+                <CheckCircle2 className="h-3 w-3 shrink-0" />
+                <span>{welcomeGranted ? 'ተሰጥቷል ✓' : 'በምዝገባ ጊዜ'}</span>
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#0B3D26] border border-[#FACC15]/30 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-[#FBF9F5]/80 flex items-center gap-1 truncate">
+                  <Users className="h-3.5 w-3.5 text-[#4ADE80] shrink-0" />
+                  <span>ግሩፕ</span>
+                </span>
+                <span className="text-[11px] font-black text-[#FACC15] tabular-nums shrink-0">
+                  +{WALLET_LIMITS.GROUP_JOIN_BONUS_ETB}
+                </span>
+              </div>
+
+              {groupGranted ? (
+                <p className="text-[10.5px] font-bold text-emerald-300 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                  <span>ተሰጥቷል ✓</span>
+                </p>
+              ) : (
+                <div className="flex items-center gap-1">
+                  {groupLink && (
+                    <a
+                      href={groupLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-6 px-2 rounded-md bg-white/10 hover:bg-white/15 text-[10px] font-bold text-[#FBF9F5] flex items-center gap-0.5 shrink-0"
+                    >
+                      <span>Join</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleClaimGroupBonus()}
+                    disabled={claimingGroup}
+                    className="flex-1 h-6 px-2 rounded-md bg-[#FACC15] hover:bg-[#FDE047] disabled:opacity-50 text-[10px] font-black text-[#062615] cursor-pointer truncate"
+                  >
+                    {claimingGroup ? '...' : groupConfigured ? 'ውሰድ' : '20 ብር'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {bonusFeedback && (
+            <div
+              role="status"
+              className={`px-3 py-2 rounded-xl text-[11px] font-bold border ${
+                bonusFeedback.tone === 'ok'
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+              }`}
+            >
+              {bonusFeedback.text}
+            </div>
+          )}
+
           {/* 3-Tab Segmented Switch */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0B3D26]">
             <button
@@ -440,6 +578,37 @@ export function WalletModal({
                   })}
                 </div>
               </div>
+
+              {/* Official Receiving Deposit Account Card */}
+              {tab === 'deposit' && methodInfo.depositAccount && (
+                <div className="rounded-xl bg-[#062615] border border-[#FACC15]/40 p-3 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#FBF9F5]/65">
+                      ገንዘብ የሚላክበት ({methodInfo.labelAm})
+                    </p>
+                    <p className="text-base sm:text-lg font-black text-[#FACC15] font-mono tracking-wide tabular-nums mt-0.5 truncate">
+                      {methodInfo.depositAccount}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyRef(methodInfo.depositAccount!)}
+                    className="h-9 px-3 rounded-lg bg-[#FACC15] hover:bg-[#FDE047] text-[#062615] text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer active:scale-95 transition-transform"
+                  >
+                    {copiedRef === methodInfo.depositAccount ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>ተቀድቷል</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>ኮፒ</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
 
               {/* Amount Input + Quick Preset Buttons */}
               <div className="space-y-2">
@@ -622,8 +791,10 @@ export function WalletModal({
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-[#FBF9F5] truncate">
                                 {tx.reference.startsWith('AH-BNS-')
-                                  ? 'ቦነስ / Welcome Bonus'
-                                  : `${txTypeLabel(tx.type)} · ${pm.labelAm}`}
+                                  ? 'የምዝገባ ቦነስ / Welcome Bonus'
+                                  : tx.reference.startsWith('AH-GRP-')
+                                    ? 'የግሩፕ ቦነስ / Group Bonus'
+                                    : `${txTypeLabel(tx.type)} · ${pm.labelAm}`}
                               </p>
                               <p className="text-[11px] text-[#FBF9F5]/55 truncate">
                                 {formatDateTime(tx.createdAt)} ·{' '}

@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AMHARIC_EVENT_PHRASES,
+  DEFAULT_AMHARIC_VOICE,
   FREE_CELL_VALUE,
   WIN_PATTERN_LABELS,
   evaluateCardWin,
@@ -148,6 +150,7 @@ export default function App() {
   const playerNameRef = useRef(playerName);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quotaNoticeShownRef = useRef(false);
 
   useEffect(() => {
     voiceEnabledRef.current = voiceEnabled;
@@ -177,6 +180,21 @@ export default function App() {
   useEffect(() => {
     playerNameRef.current = playerName;
   }, [playerName]);
+
+  // Unlock Web Audio on the very first user tap anywhere so live ball calls always have sound
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true, once: true });
+    window.addEventListener('touchstart', unlockOnGesture, { passive: true, once: true });
+    window.addEventListener('click', unlockOnGesture, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('touchstart', unlockOnGesture);
+      window.removeEventListener('click', unlockOnGesture);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -372,11 +390,16 @@ export default function App() {
             }
 
             if (voiceEnabledRef.current) {
-              playChime('ball');
               void playAmharicVoice({
                 kind: 'number',
                 number: msg.number,
+                voice: DEFAULT_AMHARIC_VOICE,
                 fallbackPhrase: getAmharicCallPhrase(msg.number),
+              }).then((result) => {
+                if (result === 'quota' && !quotaNoticeShownRef.current) {
+                  quotaNoticeShownRef.current = true;
+                  showToast('የዛሬው ነፃ የአማርኛ ድምፅ ገደብ ተሞልቷል።', 'error');
+                }
               });
             }
             break;
@@ -388,10 +411,10 @@ export default function App() {
             setShowWinnerModal(true);
             triggerHaptic('win');
             if (voiceEnabledRef.current) {
-              playChime('win');
               void playAmharicVoice({
                 kind: 'winner',
-                fallbackPhrase: 'ቢንጎ! እንኳን ደስ አላችሁ!',
+                voice: DEFAULT_AMHARIC_VOICE,
+                fallbackPhrase: AMHARIC_EVENT_PHRASES.winner,
               });
             }
             break;
@@ -468,7 +491,6 @@ export default function App() {
       const next = !prev;
       if (next) {
         unlockAudio();
-        playChime('ball');
       } else {
         stopAllAudio();
       }
@@ -480,13 +502,20 @@ export default function App() {
     unlockAudio();
     if (!voiceEnabled) setVoiceEnabled(true);
     setVoiceTesting(true);
-    playChime('ball');
     const targetNum = currentNumber || 15;
-    await playAmharicVoice({
+    const result = await playAmharicVoice({
       kind: 'number',
       number: targetNum,
+      voice: DEFAULT_AMHARIC_VOICE,
       fallbackPhrase: getAmharicCallPhrase(targetNum),
     });
+    if (result === 'quota') {
+      showToast('የዛሬው ነፃ የአማርኛ ድምፅ ገደብ ተሞልቷል።', 'error');
+    } else if (result === 'muted') {
+      showToast('እባክዎ የስልክዎን ድምፅ ይክፈቱና እንደገና ይሞክሩ።', 'error');
+    } else {
+      showToast(`🔊 ${getAmharicCallPhrase(targetNum)}`, 'gold');
+    }
     setVoiceTesting(false);
   };
 
@@ -856,7 +885,31 @@ export default function App() {
               </div>
             )}
 
-            {/* 5x5 American Bingo Card */}
+            {/* 1-75 Master Caller Board (on top) */}
+            <section className="rounded-2xl bg-[#0A361E]/95 border border-emerald-400/20 p-2.5 overflow-x-auto ahadu-scroll">
+              <div className="min-w-[330px]">
+                <MasterBoard calledSet={calledSet} currentNumber={currentNumber} />
+              </div>
+            </section>
+
+            {/* Claim BINGO Button (middle) */}
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                sendMessage({ type: 'claim_bingo' });
+              }}
+              className={`w-full h-12 rounded-2xl font-black text-base tracking-wide flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer ${
+                cardEval.won
+                  ? 'bg-gradient-to-b from-[#FDE047] to-[#EAB308] text-[#062615] shadow-lg shadow-[#FACC15]/30'
+                  : 'bg-[#0E4427] border border-emerald-400/35 text-[#FBF9F5]'
+              }`}
+            >
+              <Trophy className="h-5 w-5" />
+              <span>{cardEval.won ? 'ቢንጎ! (CLAIM BINGO!)' : 'ቢንጎ! / BINGO'}</span>
+            </button>
+
+            {/* 5x5 American Bingo Card (below) */}
             {card ? (
               <BingoCardView
                 card={card}
@@ -875,29 +928,6 @@ export default function App() {
                 {wsConnected ? 'Preparing card...' : 'Connecting...'}
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                unlockAudio();
-                sendMessage({ type: 'claim_bingo' });
-              }}
-              className={`w-full h-12 rounded-2xl font-black text-base tracking-wide flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer ${
-                cardEval.won
-                  ? 'bg-gradient-to-b from-[#FDE047] to-[#EAB308] text-[#062615] shadow-lg shadow-[#FACC15]/30'
-                  : 'bg-[#0E4427] border border-emerald-400/35 text-[#FBF9F5]'
-              }`}
-            >
-              <Trophy className="h-5 w-5" />
-              <span>{cardEval.won ? 'ቢንጎ! (CLAIM BINGO!)' : 'ቢንጎ! / BINGO'}</span>
-            </button>
-
-            {/* 1-75 Master Caller Board */}
-            <section className="rounded-2xl bg-[#0A361E]/95 border border-emerald-400/20 p-2.5 overflow-x-auto ahadu-scroll">
-              <div className="min-w-[330px]">
-                <MasterBoard calledSet={calledSet} currentNumber={currentNumber} />
-              </div>
-            </section>
           </div>
         )}
 
@@ -908,6 +938,7 @@ export default function App() {
             embedded={true}
             playerId={playerId}
             playerName={playerName || 'Player'}
+            initData={telegramCtx.initData}
             wallet={wallet}
             onWalletUpdate={setWallet}
             onClose={() => setBottomTab('bingo')}

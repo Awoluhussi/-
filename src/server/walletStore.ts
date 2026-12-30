@@ -17,6 +17,7 @@ interface StoredWallet {
   totalWithdrawn: number;
   totalWon: number;
   welcomeBonusGranted?: boolean;
+  groupBonusGranted?: boolean;
   transactions: WalletTransaction[];
   updatedAt: number;
 }
@@ -24,7 +25,7 @@ interface StoredWallet {
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const WALLET_FILE = path.join(DATA_DIR, 'wallets.json');
 const MAX_TRANSACTIONS_PER_WALLET = 100;
-const VALID_METHODS = new Set<PaymentMethodId>(['telebirr', 'cbe_birr', 'cbe_bank', 'abyssinia']);
+const VALID_METHODS = new Set<PaymentMethodId>(['telebirr', 'cbe_birr', 'mpesa', 'cbe_bank', 'abyssinia']);
 
 const wallets = new Map<string, StoredWallet>();
 
@@ -38,7 +39,7 @@ function sanitizePlayerId(raw: string): string {
     .slice(0, 64);
 }
 
-function makeReference(prefix: 'DEP' | 'WD' | 'WIN' | 'BNS'): string {
+function makeReference(prefix: 'DEP' | 'WD' | 'WIN' | 'BNS' | 'GRP'): string {
   const stamp = Date.now().toString(36).toUpperCase().slice(-5);
   const rand = crypto.randomBytes(2).toString('hex').toUpperCase();
   return `AH-${prefix}-${stamp}${rand}`;
@@ -140,6 +141,7 @@ function getOrCreateWallet(rawPlayerId: string): StoredWallet {
 
 export function getWalletSummary(rawPlayerId: string): WalletSummary {
   const w = getOrCreateWallet(rawPlayerId);
+  const hasGroupTx = w.transactions.some((tx) => tx.reference.startsWith('AH-GRP-'));
   return {
     playerId: w.playerId,
     currency: WALLET_LIMITS.CURRENCY,
@@ -147,8 +149,53 @@ export function getWalletSummary(rawPlayerId: string): WalletSummary {
     totalDeposited: roundMoney(w.totalDeposited),
     totalWithdrawn: roundMoney(w.totalWithdrawn),
     totalWon: roundMoney(w.totalWon),
+    welcomeBonusGranted: Boolean(w.welcomeBonusGranted),
+    groupBonusGranted: Boolean(w.groupBonusGranted || hasGroupTx),
     transactions: w.transactions.slice(0, MAX_TRANSACTIONS_PER_WALLET),
   };
+}
+
+export function grantGroupJoinBonus(rawPlayerId: string): {
+  granted: boolean;
+  wallet: WalletSummary;
+  transaction?: WalletTransaction;
+} {
+  const wallet = getOrCreateWallet(rawPlayerId);
+  const alreadyHasGroupBonus =
+    Boolean(wallet.groupBonusGranted) ||
+    wallet.transactions.some((tx) => tx.reference.startsWith('AH-GRP-'));
+  if (alreadyHasGroupBonus) {
+    if (!wallet.groupBonusGranted) {
+      wallet.groupBonusGranted = true;
+      persistWalletsToDisk();
+    }
+    return { granted: false, wallet: getWalletSummary(wallet.playerId) };
+  }
+
+  const bonusAmount = WALLET_LIMITS.GROUP_JOIN_BONUS_ETB;
+  wallet.balance = roundMoney(wallet.balance + bonusAmount);
+  wallet.groupBonusGranted = true;
+  wallet.updatedAt = Date.now();
+
+  const tx: WalletTransaction = {
+    id: crypto.randomUUID(),
+    reference: makeReference('GRP'),
+    type: 'PRIZE',
+    status: 'COMPLETED',
+    amount: bonusAmount,
+    balanceAfter: wallet.balance,
+    method: 'telebirr',
+    account: 'GROUP_BONUS',
+    note: 'የግሩፕ መቀላቀያ ቦነስ / Group Join Bonus (20 ETB)',
+    createdAt: Date.now(),
+  };
+
+  wallet.transactions.unshift(tx);
+  if (wallet.transactions.length > MAX_TRANSACTIONS_PER_WALLET) {
+    wallet.transactions = wallet.transactions.slice(0, MAX_TRANSACTIONS_PER_WALLET);
+  }
+  persistWalletsToDisk();
+  return { granted: true, wallet: getWalletSummary(wallet.playerId), transaction: tx };
 }
 
 export function createDeposit(input: {

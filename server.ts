@@ -13,7 +13,11 @@ import {
   generateCardForNumber,
   evaluateCardWin,
   getCardNumbers,
-  getAmharicCallPhrase,
+  getAmharicSpokenPhrase,
+  AMHARIC_EVENT_PHRASES,
+  DEFAULT_AMHARIC_VOICE,
+  getAmharicVoiceOption,
+  type AmharicVoiceId,
   type BingoCard,
   type ClientMessage,
   type PublicPlayer,
@@ -36,6 +40,7 @@ import {
   getBotStatus,
   handleTelegramUpdate,
   isBotConfigured,
+  verifyAndGrantGroupBonus,
   type TelegramUpdate,
 } from './src/server/telegramBot.ts';
 
@@ -52,6 +57,8 @@ const audioAi = hasGeminiKey
       apiKey: process.env.GEMINI_API_KEY,
       apiVersion: 'v1beta',
       httpOptions: {
+        timeout: 12000,
+        retryOptions: { attempts: 1 },
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -59,9 +66,63 @@ const audioAi = hasGeminiKey
     })
   : null;
 
-// Cache generated Amharic WAV audio across all 200+ players and deduplicate in-flight requests.
+// Memory + disk cache for generated Amharic WAV clips across all 200+ players and server restarts.
+const TTS_CACHE_DIR = path.resolve(process.cwd(), 'data', 'tts-cache');
+const TTS_PRIMARY_MODEL = 'gemini-3.8-flash-tts';
+const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
+const TTS_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
 const ttsCache = new Map<string, string>(); // key -> base64 wav
 const ttsInFlight = new Map<string, Promise<string>>();
+const ttsModelCooldownUntil = new Map<string, number>();
+
+class TtsQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TtsQuotaError';
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  if (status === 429) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('429') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('quota');
+}
+
+function isModelCoolingDown(model: string): boolean {
+  const until = ttsModelCooldownUntil.get(model) ?? 0;
+  return Date.now() < until;
+}
+
+function hasAvailableTtsModel(): boolean {
+  return !isModelCoolingDown(TTS_PRIMARY_MODEL) || !isModelCoolingDown(TTS_FALLBACK_MODEL);
+}
+
+function getTtsDiskPath(cacheKey: string): string {
+  const safeName = cacheKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return path.join(TTS_CACHE_DIR, `${safeName}.wav`);
+}
+
+function readTtsDiskCache(cacheKey: string): string | null {
+  try {
+    const filePath = getTtsDiskPath(cacheKey);
+    if (!fs.existsSync(filePath)) return null;
+    const buf = fs.readFileSync(filePath);
+    if (buf.length < 100) return null;
+    return buf.toString('base64');
+  } catch {
+    return null;
+  }
+}
+
+function writeTtsDiskCache(cacheKey: string, base64Wav: string): void {
+  try {
+    fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(getTtsDiskPath(cacheKey), Buffer.from(base64Wav, 'base64'));
+  } catch {
+    // Non-fatal: keep serving from in-memory cache
+  }
+}
 
 interface PlayerRecord {
   id: string;
@@ -416,6 +477,21 @@ function scheduleNextCall(room: RoomState): void {
   room.callTimer = setTimeout(() => {
     callNextNumber(room);
   }, delayMs);
+
+  prefetchUpcomingBall(room);
+}
+
+function prefetchUpcomingBall(room: RoomState): void {
+  if (!hasGeminiKey || !hasAvailableTtsModel()) return;
+  const upcoming = room.deck[0];
+  if (upcoming === undefined) return;
+  const voiceId = DEFAULT_AMHARIC_VOICE;
+  const cacheKey = `v3:${voiceId}:num:${upcoming}`;
+  if (ttsCache.has(cacheKey) || readTtsDiskCache(cacheKey) || ttsInFlight.has(cacheKey)) return;
+  const phrase = getAmharicSpokenPhrase(upcoming);
+  void synthesizeAmharicAudio(phrase, cacheKey, voiceId).catch(() => {
+    // Cooldown state is already recorded inside synthesizeAmharicAudio.
+  });
 }
 
 function callNextNumber(room: RoomState): void {
@@ -540,20 +616,37 @@ function resetRoomForNextRound(room: RoomState): void {
   broadcastRoster(room);
 }
 
-async function synthesizeAmharicAudio(phrase: string, cacheKey: string): Promise<string> {
-  const cached = ttsCache.get(cacheKey);
-  if (cached) return cached;
+async function synthesizeAmharicAudio(
+  phrase: string,
+  cacheKey: string,
+  voiceId: AmharicVoiceId
+): Promise<{ audioBase64: string; cached: boolean; modelUsed: string }> {
+  const memCached = ttsCache.get(cacheKey);
+  if (memCached) {
+    return { audioBase64: memCached, cached: true, modelUsed: 'cache' };
+  }
+
+  const diskCached = readTtsDiskCache(cacheKey);
+  if (diskCached) {
+    ttsCache.set(cacheKey, diskCached);
+    return { audioBase64: diskCached, cached: true, modelUsed: 'disk-cache' };
+  }
 
   const existingPromise = ttsInFlight.get(cacheKey);
-  if (existingPromise) return existingPromise;
+  if (existingPromise) {
+    const audioBase64 = await existingPromise;
+    return { audioBase64, cached: true, modelUsed: TTS_PRIMARY_MODEL };
+  }
 
   if (!audioAi) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
 
-  const job = (async () => {
+  const voiceOpt = getAmharicVoiceOption(voiceId);
+
+  const generateWithModel = async (model: string): Promise<string> => {
     const interaction = await audioAi.interactions.create({
-      model: 'gemini-3.8-flash-lite-tts',
+      model,
       input: [
         {
           type: 'text',
@@ -561,7 +654,7 @@ async function synthesizeAmharicAudio(phrase: string, cacheKey: string): Promise
           annotations: [
             {
               type: 'speech_metadata',
-              style: 'Clear, lively, warm Amharic bingo caller announcing a number in a celebratory hall',
+              style: voiceOpt.style,
             },
           ],
         },
@@ -571,7 +664,7 @@ async function synthesizeAmharicAudio(phrase: string, cacheKey: string): Promise
         speech_config: [
           {
             language: 'am-ET',
-            voice: 'Kore',
+            voice: voiceOpt.id,
           },
         ],
       },
@@ -580,21 +673,59 @@ async function synthesizeAmharicAudio(phrase: string, cacheKey: string): Promise
 
     const audioData = interaction.output_audio?.data;
     if (!audioData) {
-      throw new Error('TTS response did not include audio data.');
+      throw new Error(`TTS response from ${model} did not include audio data.`);
+    }
+    return audioData;
+  };
+
+  let modelUsed = TTS_PRIMARY_MODEL;
+  const job = (async () => {
+    let audioData: string | null = null;
+    let lastErr: unknown = null;
+
+    for (const candidateModel of [TTS_PRIMARY_MODEL, TTS_FALLBACK_MODEL]) {
+      if (isModelCoolingDown(candidateModel)) continue;
+      try {
+        modelUsed = candidateModel;
+        audioData = await generateWithModel(candidateModel);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (isQuotaError(err)) {
+          ttsModelCooldownUntil.set(candidateModel, Date.now() + TTS_QUOTA_COOLDOWN_MS);
+          console.warn(`TTS model ${candidateModel} hit 429 quota limit; cooling down for 15m.`);
+        } else {
+          console.warn(
+            `TTS model ${candidateModel} failed:`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
     }
 
-    // Keep cache bounded (~100 clips: 75 numbers + a few event phrases)
-    if (ttsCache.size > 120) {
+    if (!audioData) {
+      if (!hasAvailableTtsModel() || isQuotaError(lastErr)) {
+        throw new TtsQuotaError(
+          'Daily Gemini TTS Free Tier limit reached (10 requests/day per model).'
+        );
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('All TTS models failed.');
+    }
+
+    // Keep memory cache bounded while disk retains all generated clips across restarts.
+    if (ttsCache.size > 320) {
       const oldestKey = ttsCache.keys().next().value;
       if (oldestKey) ttsCache.delete(oldestKey);
     }
     ttsCache.set(cacheKey, audioData);
+    writeTtsDiskCache(cacheKey, audioData);
     return audioData;
   })();
 
   ttsInFlight.set(cacheKey, job);
   try {
-    return await job;
+    const audioBase64 = await job;
+    return { audioBase64, cached: false, modelUsed };
   } finally {
     ttsInFlight.delete(cacheKey);
   }
@@ -665,6 +796,83 @@ async function startServer() {
     }
   });
 
+  app.post('/api/wallet/claim-group-bonus', async (req, res) => {
+    try {
+      const { playerId, initData } = req.body ?? {};
+      const tgCheck = verifyTelegramInitData(typeof initData === 'string' ? initData : undefined);
+      const botStatus = getBotStatus();
+
+      if (!botStatus.configured || !botStatus.groupConfigured) {
+        res.status(503).json({
+          code: 'GROUP_NOT_CONFIGURED',
+          groupLink: botStatus.groupLink,
+          error: 'Telegram group verification is not configured yet.',
+          errorAm: 'የቴሌግራም ግሩፕ ማረጋገጫ ገና አልተዘጋጀም።',
+        });
+        return;
+      }
+
+      if (!tgCheck.valid || !tgCheck.user?.id) {
+        res.status(403).json({
+          code: 'TELEGRAM_REQUIRED',
+          groupLink: botStatus.groupLink,
+          error: 'Open AHADU BINGO inside Telegram to verify your group membership.',
+          errorAm: 'የግሩፕ ቦነስ (20 ብር) ለመቀበል እባክዎ መተግበሪያውን በቴሌግራም ውስጥ ይክፈቱ።',
+        });
+        return;
+      }
+
+      const verifiedPlayerId = `tg_${tgCheck.user.id}`;
+      // Always credit the cryptographically verified Telegram user's wallet.
+      void playerId;
+      const outcome = await verifyAndGrantGroupBonus({
+        playerId: verifiedPlayerId,
+        tgUserId: tgCheck.user.id,
+      });
+
+      if (outcome.status === 'granted') {
+        res.json({
+          granted: true,
+          wallet: outcome.wallet,
+          transaction: outcome.transaction,
+          groupLink: outcome.groupLink,
+        });
+        return;
+      }
+
+      if (outcome.status === 'already_claimed') {
+        res.status(400).json({
+          code: 'ALREADY_CLAIMED',
+          wallet: outcome.wallet,
+          groupLink: outcome.groupLink,
+          error: 'You already claimed your 20 ETB group bonus.',
+          errorAm: 'የግሩፕ ቦነስዎን (20 ብር) አስቀድመው ተቀብለዋል።',
+        });
+        return;
+      }
+
+      if (outcome.status === 'not_member') {
+        res.status(400).json({
+          code: 'NOT_GROUP_MEMBER',
+          groupLink: outcome.groupLink,
+          error: 'Please join the Telegram group first, then tap Claim again.',
+          errorAm: 'እባክዎ መጀመሪያ የቴሌግራም ግሩፑን ይቀላቀሉና እንደገና ይሞክሩ።',
+        });
+        return;
+      }
+
+      res.status(502).json({
+        code: 'GROUP_CHECK_FAILED',
+        groupLink: outcome.groupLink,
+        error: 'Could not verify group membership right now.',
+        errorAm: 'የግሩፕ አባልነትን ማረጋገጥ አልተቻለም። እባክዎ ቆይተው ይሞክሩ።',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to claim group bonus.';
+      res.status(500).json({ error: message, errorAm: 'የግሩፕ ቦነስ መውሰድ አልተቻለም።' });
+    }
+  });
+
   // Telegram Bot API status, webhook registration, and incoming update handler
   app.get('/api/telegram/bot-status', (_req, res) => {
     res.json(getBotStatus());
@@ -693,29 +901,31 @@ async function startServer() {
     }
   });
 
-  // Server-side Amharic Voice TTS endpoint (cached across all 200 players in a room)
+  // Server-side Amharic Voice TTS endpoint (memory + disk cached across all 200 players)
   app.post('/api/tts/amharic', async (req, res) => {
     try {
       const rawNumber = req.body?.number;
       const rawKind = req.body?.kind; // 'number' | 'winner' | 'start'
+      // Locked to the single warm female Amharic AI voice (Kore).
+      const voiceId: AmharicVoiceId = DEFAULT_AMHARIC_VOICE;
 
       let phrase = '';
       let cacheKey = '';
 
       if (rawKind === 'winner') {
-        phrase = 'ቢንጎ! እንኳን ደስ አላችሁ!';
-        cacheKey = 'event:winner';
+        phrase = AMHARIC_EVENT_PHRASES.winner;
+        cacheKey = `v3:${voiceId}:event:winner`;
       } else if (rawKind === 'start') {
-        phrase = 'አሃዱ ቢንጎ ተጀምሯል! መልካም እድል!';
-        cacheKey = 'event:start';
+        phrase = AMHARIC_EVENT_PHRASES.start;
+        cacheKey = `v3:${voiceId}:event:start`;
       } else {
         const num = Number(rawNumber);
         if (!Number.isInteger(num) || num < 1 || num > 75) {
           res.status(400).json({ error: 'Invalid bingo number. Must be an integer between 1 and 75.' });
           return;
         }
-        phrase = getAmharicCallPhrase(num);
-        cacheKey = `num:${num}`;
+        phrase = getAmharicSpokenPhrase(num);
+        cacheKey = `v3:${voiceId}:num:${num}`;
       }
 
       if (!hasGeminiKey) {
@@ -726,15 +936,27 @@ async function startServer() {
         return;
       }
 
-      const cached = ttsCache.has(cacheKey);
-      const audioBase64 = await synthesizeAmharicAudio(phrase, cacheKey);
+      const { audioBase64, cached, modelUsed } = await synthesizeAmharicAudio(
+        phrase,
+        cacheKey,
+        voiceId
+      );
       res.json({
         audioBase64,
         mimeType: 'audio/wav',
         phrase,
+        voice: voiceId,
+        model: modelUsed,
         cached,
       });
     } catch (err) {
+      if (err instanceof TtsQuotaError) {
+        res.status(429).json({
+          code: 'TTS_QUOTA_EXHAUSTED',
+          error: err.message,
+        });
+        return;
+      }
       const message = err instanceof Error ? err.message : 'TTS generation failed';
       console.error('Amharic TTS error:', message);
       res.status(502).json({ error: message });
@@ -1008,6 +1230,7 @@ async function startServer() {
             room.callTimer = setTimeout(() => {
               callNextNumber(room);
             }, 900);
+            prefetchUpcomingBall(room);
           }
           break;
         }

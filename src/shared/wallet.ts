@@ -1,7 +1,7 @@
 // Shared Wallet types, payment methods, and validation constants.
 // Uses pure erasable TypeScript syntax for direct Node and Vite compatibility.
 
-export type PaymentMethodId = 'telebirr' | 'cbe_birr' | 'cbe_bank' | 'abyssinia';
+export type PaymentMethodId = 'telebirr' | 'cbe_birr' | 'mpesa' | 'cbe_bank' | 'abyssinia';
 export type TransactionType = 'DEPOSIT' | 'WITHDRAWAL' | 'PRIZE' | 'ENTRY';
 export type TransactionStatus = 'COMPLETED' | 'PENDING' | 'FAILED';
 
@@ -13,6 +13,7 @@ export interface PaymentMethodInfo {
   accent: string;
   accountLabel: string;
   accountPlaceholder: string;
+  depositAccount?: string;
   kind: 'phone' | 'account';
 }
 
@@ -24,7 +25,8 @@ export const PAYMENT_METHODS: PaymentMethodInfo[] = [
     shortCode: 'TB',
     accent: '#0284C7',
     accountLabel: 'Telebirr ስልክ ቁጥር',
-    accountPlaceholder: '0911223344',
+    accountPlaceholder: '0903490575',
+    depositAccount: '0903490575',
     kind: 'phone',
   },
   {
@@ -34,7 +36,19 @@ export const PAYMENT_METHODS: PaymentMethodInfo[] = [
     shortCode: 'CB',
     accent: '#7C3AED',
     accountLabel: 'CBE Birr ስልክ ቁጥር',
-    accountPlaceholder: '0911223344',
+    accountPlaceholder: '0932322201',
+    depositAccount: '0932322201',
+    kind: 'phone',
+  },
+  {
+    id: 'mpesa',
+    label: 'M-Pesa',
+    labelAm: 'ኤም-ፔሳ',
+    shortCode: 'MP',
+    accent: '#16A34A',
+    accountLabel: 'M-Pesa ስልክ ቁጥር',
+    accountPlaceholder: '0704677174',
+    depositAccount: '0704677174',
     kind: 'phone',
   },
   {
@@ -44,10 +58,14 @@ export const PAYMENT_METHODS: PaymentMethodInfo[] = [
     shortCode: 'CBE',
     accent: '#9333EA',
     accountLabel: 'CBE አካውንት ቁጥር',
-    accountPlaceholder: '1000123456789',
+    accountPlaceholder: '1000179829065',
+    depositAccount: '1000179829065',
     kind: 'account',
   },
-  {
+];
+
+const LEGACY_PAYMENT_METHODS: Record<string, PaymentMethodInfo> = {
+  abyssinia: {
     id: 'abyssinia',
     label: 'Bank of Abyssinia',
     labelAm: 'አቢሲኒያ ባንክ',
@@ -57,11 +75,12 @@ export const PAYMENT_METHODS: PaymentMethodInfo[] = [
     accountPlaceholder: '12345678',
     kind: 'account',
   },
-];
+};
 
 export const WALLET_LIMITS = {
   CURRENCY: 'ETB',
   WELCOME_BONUS_ETB: 20,
+  GROUP_JOIN_BONUS_ETB: 20,
   MIN_DEPOSIT: 10,
   MAX_DEPOSIT: 50_000,
   MIN_WITHDRAW: 50,
@@ -89,11 +108,13 @@ export interface WalletSummary {
   totalDeposited: number;
   totalWithdrawn: number;
   totalWon: number;
+  welcomeBonusGranted?: boolean;
+  groupBonusGranted?: boolean;
   transactions: WalletTransaction[];
 }
 
 export function getPaymentMethodInfo(id: PaymentMethodId): PaymentMethodInfo {
-  return PAYMENT_METHODS.find((m) => m.id === id) ?? PAYMENT_METHODS[0];
+  return PAYMENT_METHODS.find((m) => m.id === id) ?? LEGACY_PAYMENT_METHODS[id] ?? PAYMENT_METHODS[0];
 }
 
 export function formatEtb(amount: number): string {

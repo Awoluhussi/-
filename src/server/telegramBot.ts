@@ -2,8 +2,8 @@
 // Matches the exact persistent reply keyboard & inline Web App launch flow.
 // Uses pure erasable TypeScript syntax with explicit .ts extensions.
 
-import { formatEtb, WALLET_LIMITS } from '../shared/wallet.ts';
-import { getWalletSummary } from './walletStore.ts';
+import { formatEtb, WALLET_LIMITS, type WalletSummary, type WalletTransaction } from '../shared/wallet.ts';
+import { getWalletSummary, grantGroupJoinBonus } from './walletStore.ts';
 
 type BotLang = 'am' | 'en';
 
@@ -16,12 +16,26 @@ interface TelegramUser {
 
 interface TelegramChat {
   id: number;
+  username?: string;
 }
 
 interface TelegramMessage {
   chat: TelegramChat;
   from?: TelegramUser;
   text?: string;
+  new_chat_members?: TelegramUser[];
+}
+
+interface TelegramChatMemberInfo {
+  status?: string;
+  is_member?: boolean;
+  user?: TelegramUser;
+}
+
+interface TelegramChatMemberUpdated {
+  chat: TelegramChat;
+  from?: TelegramUser;
+  new_chat_member?: TelegramChatMemberInfo;
 }
 
 interface TelegramCallbackQuery {
@@ -35,6 +49,7 @@ export interface TelegramUpdate {
   update_id?: number;
   message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+  chat_member?: TelegramChatMemberUpdated;
 }
 
 interface TelegramReplyButton {
@@ -80,15 +95,107 @@ function buildUrl(tab?: 'wallet' | 'rank', room?: string): string {
   }
 }
 
+function getGroupId(): string {
+  return (process.env.TELEGRAM_GROUP_ID || '').trim();
+}
+
+function getGroupLink(): string {
+  const explicit = (process.env.TELEGRAM_GROUP_LINK || '').trim();
+  if (explicit.startsWith('https://')) return explicit;
+  const groupId = getGroupId();
+  if (groupId.startsWith('@') && groupId.length > 1) {
+    return `https://t.me/${groupId.slice(1)}`;
+  }
+  return '';
+}
+
+export function isGroupBonusConfigured(): boolean {
+  return isBotConfigured() && getGroupId().length > 0;
+}
+
 export function isBotConfigured(): boolean {
   return getBotToken().length > 0;
 }
 
-export function getBotStatus(): { configured: boolean; botUsername: string | null; hasAppUrl: boolean } {
+export function getBotStatus(): {
+  configured: boolean;
+  botUsername: string | null;
+  hasAppUrl: boolean;
+  groupConfigured: boolean;
+  groupLink: string | null;
+} {
+  const groupLink = getGroupLink();
   return {
     configured: isBotConfigured(),
     botUsername: getBotUsername() || null,
     hasAppUrl: getAppUrl().startsWith('https://'),
+    groupConfigured: isGroupBonusConfigured(),
+    groupLink: groupLink || null,
+  };
+}
+
+function isMemberStatus(info?: TelegramChatMemberInfo): boolean {
+  const s = info?.status;
+  if (s === 'member' || s === 'administrator' || s === 'creator') return true;
+  if (s === 'restricted' && info?.is_member === true) return true;
+  return false;
+}
+
+function matchesConfiguredGroup(chat?: TelegramChat): boolean {
+  const target = getGroupId();
+  if (!target || !chat) return false;
+  if (String(chat.id) === target) return true;
+  if (target.startsWith('@') && chat.username) {
+    return `@${chat.username.toLowerCase()}` === target.toLowerCase();
+  }
+  return false;
+}
+
+export async function checkTelegramGroupMembership(tgUserId: number): Promise<'member' | 'not_member' | 'not_configured' | 'error'> {
+  if (!isGroupBonusConfigured()) return 'not_configured';
+  const res = await callTelegramApi('getChatMember', {
+    chat_id: getGroupId(),
+    user_id: tgUserId,
+  });
+  if (!res.ok) {
+    console.warn('getChatMember check failed:', res.description);
+    return 'error';
+  }
+  return isMemberStatus(res.result as TelegramChatMemberInfo) ? 'member' : 'not_member';
+}
+
+export async function verifyAndGrantGroupBonus(params: {
+  playerId: string;
+  tgUserId: number;
+}): Promise<{
+  status: 'granted' | 'already_claimed' | 'not_member' | 'not_configured' | 'error';
+  wallet: WalletSummary;
+  transaction?: WalletTransaction;
+  groupLink: string | null;
+}> {
+  const groupLink = getGroupLink() || null;
+  const current = getWalletSummary(params.playerId);
+  if (current.groupBonusGranted) {
+    return { status: 'already_claimed', wallet: current, groupLink };
+  }
+
+  const membership = await checkTelegramGroupMembership(params.tgUserId);
+  if (membership === 'not_configured') {
+    return { status: 'not_configured', wallet: current, groupLink };
+  }
+  if (membership === 'error') {
+    return { status: 'error', wallet: current, groupLink };
+  }
+  if (membership === 'not_member') {
+    return { status: 'not_member', wallet: current, groupLink };
+  }
+
+  const result = grantGroupJoinBonus(params.playerId);
+  return {
+    status: result.granted ? 'granted' : 'already_claimed',
+    wallet: result.wallet,
+    transaction: result.transaction,
+    groupLink,
   };
 }
 
@@ -168,22 +275,57 @@ async function sendText(
 async function sendWelcomeAndLaunch(chatId: number, lang: BotLang): Promise<void> {
   const welcome =
     lang === 'en'
-      ? `Welcome to AHADU BINGO (አሃዱ ቢንጎ)! 🎰\n\n🎁 New players receive a ${WALLET_LIMITS.WELCOME_BONUS_ETB} ETB Welcome Bonus!\n\nUse the buttons below to access our services 👇`
-      : `እንኳን ወደ አሃዱ ቢንጎ (AHADU BINGO) በሰላም መጡ! 🎰\n\n🎁 ለአዲስ ተጫዋቾች ${WALLET_LIMITS.WELCOME_BONUS_ETB} ብር ቦነስ!\n\nከታች ያሉትን ቁልፎች በመጠቀም አገልግሎቶቻችንን ያግኙ 👇`;
+      ? `Welcome to AHADU BINGO (አሃዱ ቢንጎ)! 🎰\n\n🎁 Sign-Up Bonus: ${WALLET_LIMITS.WELCOME_BONUS_ETB} ETB\n👥 Group Join Bonus: +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB\n\nUse the buttons below to access our services 👇`
+      : `እንኳን ወደ አሃዱ ቢንጎ (AHADU BINGO) በሰላም መጡ! 🎰\n\n🎁 ሲመዘገቡ: ${WALLET_LIMITS.WELCOME_BONUS_ETB} ብር ቦነስ!\n👥 ግሩፕ ሲቀላቀሉ: +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር ቦነስ!\n\nከታች ያሉትን ቁልፎች በመጠቀም አገልግሎቶቻችንን ያግኙ 👇`;
 
   await sendText(chatId, welcome, {
     reply_markup: buildReplyKeyboard(lang),
   });
 
-  const launchMarkup = buildWebAppInlineButton(
-    lang === 'en' ? '🎮 Enter Bingo' : '🎮 ቢንጎ ይግቡ'
-  );
+  const rows: TelegramInlineButton[][] = [];
+  const url = buildUrl();
+  if (url.startsWith('https://')) {
+    rows.push([
+      {
+        text: lang === 'en' ? '🎮 Enter Bingo' : '🎮 ቢንጎ ይግቡ',
+        web_app: { url },
+      },
+    ]);
+  }
+  const groupLink = getGroupLink();
+  if (groupLink) {
+    rows.push([
+      {
+        text:
+          lang === 'en'
+            ? `👥 Join Group (+${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB)`
+            : `👥 ግሩፕ ይቀላቀሉ (+${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር)`,
+        url: groupLink,
+      },
+    ]);
+  }
+  if (isGroupBonusConfigured()) {
+    rows.push([
+      {
+        text:
+          lang === 'en'
+            ? `✅ Claim Group Bonus (+${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB)`
+            : `✅ የግሩፕ ቦነስ ውሰድ (+${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር)`,
+        callback_data: 'claim:group_bonus',
+      },
+    ]);
+  }
+
   const launchPrompt =
     lang === 'en'
-      ? 'Tap the button below to play Bingo:'
-      : 'ቢንጎ ለመጫወት ከታች ያለውን በተን ይጫኑ።';
+      ? 'Tap below to play Bingo and claim your 20 + 20 ETB bonuses:'
+      : 'ቢንጎ ለመጫወት እና 20 + 20 ብር ቦነስ ለመውሰድ ከታች ይጫኑ።';
 
-  await sendText(chatId, launchPrompt, launchMarkup ? { reply_markup: launchMarkup } : undefined);
+  await sendText(
+    chatId,
+    launchPrompt,
+    rows.length > 0 ? { reply_markup: { inline_keyboard: rows } } : undefined
+  );
 }
 
 function getInviteLink(tgUserId: number): string {
@@ -205,11 +347,71 @@ function displayName(user?: TelegramUser): string {
 }
 
 export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
-  // Handle inline button callbacks (e.g. language switching)
+  // Automatically grant +20 ETB when a user joins the configured Telegram group
+  if (update.chat_member && matchesConfiguredGroup(update.chat_member.chat)) {
+    const member = update.chat_member.new_chat_member;
+    const joinedUser = member?.user;
+    if (joinedUser && isMemberStatus(member)) {
+      const result = grantGroupJoinBonus(`tg_${joinedUser.id}`);
+      if (result.granted) {
+        const lang = getUserLang(joinedUser.id);
+        await sendText(
+          joinedUser.id,
+          lang === 'en'
+            ? `🎉 Congratulations! You received +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB for joining our group!\nBalance: ${formatEtb(result.wallet.balance)} ETB`
+            : `🎉 እንኳን ደስ አለዎት! ግሩፑን ስለተቀላቀሉ +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር ቦነስ ተሰጥቶዎታል!\nቀሪ ሂሳብ: ${formatEtb(result.wallet.balance)} ETB`
+        );
+      }
+    }
+    return;
+  }
+
+  // Handle inline button callbacks (language switching & group bonus claim)
   if (update.callback_query) {
     const cb = update.callback_query;
     const chatId = cb.message?.chat.id;
     const data = cb.data || '';
+
+    if (data === 'claim:group_bonus') {
+      const lang = getUserLang(cb.from.id);
+      const outcome = await verifyAndGrantGroupBonus({
+        playerId: `tg_${cb.from.id}`,
+        tgUserId: cb.from.id,
+      });
+
+      let alertText = '';
+      if (outcome.status === 'granted') {
+        alertText =
+          lang === 'en'
+            ? `🎉 +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB added! Balance: ${formatEtb(outcome.wallet.balance)} ETB`
+            : `🎉 +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር ተጨምሯል! ቀሪ: ${formatEtb(outcome.wallet.balance)} ETB`;
+      } else if (outcome.status === 'already_claimed') {
+        alertText =
+          lang === 'en'
+            ? 'You already claimed your 20 ETB group bonus.'
+            : 'የግሩፕ ቦነስዎን (20 ብር) አስቀድመው ተቀብለዋል።';
+      } else if (outcome.status === 'not_member') {
+        alertText =
+          lang === 'en'
+            ? 'Please join the Telegram group first, then tap Claim again!'
+            : 'እባክዎ መጀመሪያ ግሩፑን ይቀላቀሉና እንደገና ይሞክሩ!';
+      } else {
+        alertText =
+          lang === 'en'
+            ? 'Group verification is not configured yet.'
+            : 'የግሩፕ ማረጋገጫ ገና አልተዘጋጀም።';
+      }
+
+      await callTelegramApi('answerCallbackQuery', {
+        callback_query_id: cb.id,
+        text: alertText,
+        show_alert: true,
+      });
+      if (chatId && outcome.status === 'granted') {
+        await sendText(chatId, alertText, { reply_markup: buildReplyKeyboard(lang) });
+      }
+      return;
+    }
 
     await callTelegramApi('answerCallbackQuery', { callback_query_id: cb.id });
 
@@ -226,7 +428,26 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
   }
 
   const msg = update.message;
-  if (!msg || !msg.text) return;
+  if (!msg) return;
+
+  // Also detect group joins via classic new_chat_members service messages
+  if (msg.new_chat_members && msg.new_chat_members.length > 0 && matchesConfiguredGroup(msg.chat)) {
+    for (const member of msg.new_chat_members) {
+      const result = grantGroupJoinBonus(`tg_${member.id}`);
+      if (result.granted) {
+        const lang = getUserLang(member.id);
+        await sendText(
+          member.id,
+          lang === 'en'
+            ? `🎉 Congratulations! You received +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ETB for joining our group!\nBalance: ${formatEtb(result.wallet.balance)} ETB`
+            : `🎉 እንኳን ደስ አለዎት! ግሩፑን ስለተቀላቀሉ +${WALLET_LIMITS.GROUP_JOIN_BONUS_ETB} ብር ቦነስ ተሰጥቶዎታል!\nቀሪ ሂሳብ: ${formatEtb(result.wallet.balance)} ETB`
+        );
+      }
+    }
+    return;
+  }
+
+  if (!msg.text) return;
 
   const chatId = msg.chat.id;
   const tgUser = msg.from;
@@ -276,8 +497,8 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
     const wallet = getWalletSummary(`tg_${tgUserId}`);
     const body =
       lang === 'en'
-        ? `💰 Deposit Funds\n\nBalance: ${formatEtb(wallet.balance)} ETB\nMin: ${WALLET_LIMITS.MIN_DEPOSIT} ETB · Max: ${formatEtb(WALLET_LIMITS.MAX_DEPOSIT)} ETB\nMethods: Telebirr, CBE Birr, CBE Bank, Bank of Abyssinia\n\nOpen the Wallet below to deposit:`
-        : `💰 ገቢ ለማድረግ\n\nቀሪ ሂሳብ: ${formatEtb(wallet.balance)} ETB\nዝቅተኛ: ${WALLET_LIMITS.MIN_DEPOSIT} ETB · ከፍተኛ: ${formatEtb(WALLET_LIMITS.MAX_DEPOSIT)} ETB\nመንገዶች: Telebirr፣ CBE Birr፣ CBE Bank፣ Abyssinia Bank\n\nገቢ ለማስገባት ከታች ያለውን ዋሌት ይክፈቱ።`;
+        ? `💰 Deposit Funds\n\nBalance: ${formatEtb(wallet.balance)} ETB\nMin: ${WALLET_LIMITS.MIN_DEPOSIT} ETB · Max: ${formatEtb(WALLET_LIMITS.MAX_DEPOSIT)} ETB\n\nSend to:\n• Telebirr: 0903490575\n• CBE Birr: 0932322201\n• M-Pesa: 0704677174\n• CBE Bank: 1000179829065\n\nOpen the Wallet below to confirm your deposit:`
+        : `💰 ገቢ ለማድረግ\n\nቀሪ ሂሳብ: ${formatEtb(wallet.balance)} ETB\nዝቅተኛ: ${WALLET_LIMITS.MIN_DEPOSIT} ETB · ከፍተኛ: ${formatEtb(WALLET_LIMITS.MAX_DEPOSIT)} ETB\n\nገንዘብ የሚላክበት:\n• Telebirr: 0903490575\n• CBE Birr: 0932322201\n• M-Pesa: 0704677174\n• CBE Bank: 1000179829065\n\nገቢውን ለማረጋገጥ ከታች ያለውን ዋሌት ይክፈቱ።`;
     const markup = buildWebAppInlineButton(
       lang === 'en' ? '💰 Open Wallet (Deposit)' : '💰 ገቢ አድርግ / Wallet',
       'wallet'
@@ -292,8 +513,8 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
     const wallet = getWalletSummary(`tg_${tgUserId}`);
     const body =
       lang === 'en'
-        ? `💸 Withdraw Funds\n\nAvailable: ${formatEtb(wallet.balance)} ETB\nMin Withdrawal: ${WALLET_LIMITS.MIN_WITHDRAW} ETB\nMethods: Telebirr, CBE Birr, CBE Bank, Bank of Abyssinia\n\nOpen the Wallet below to request a withdrawal:`
-        : `💸 ወጭ ለማድረግ\n\nሊወጣ የሚችል ቀሪ ሂሳብ: ${formatEtb(wallet.balance)} ETB\nዝቅተኛ ወጭ: ${WALLET_LIMITS.MIN_WITHDRAW} ETB\nመንገዶች: Telebirr፣ CBE Birr፣ CBE Bank፣ Abyssinia Bank\n\nገንዘብ ለማውጣት ከታች ያለውን ዋሌት ይክፈቱ።`;
+        ? `💸 Withdraw Funds\n\nAvailable: ${formatEtb(wallet.balance)} ETB\nMin Withdrawal: ${WALLET_LIMITS.MIN_WITHDRAW} ETB\nMethods: Telebirr, CBE Birr, M-Pesa, CBE Bank\n\nOpen the Wallet below to request a withdrawal:`
+        : `💸 ወጭ ለማድረግ\n\nሊወጣ የሚችል ቀሪ ሂሳብ: ${formatEtb(wallet.balance)} ETB\nዝቅተኛ ወጭ: ${WALLET_LIMITS.MIN_WITHDRAW} ETB\nመንገዶች: Telebirr፣ CBE Birr፣ M-Pesa፣ CBE Bank\n\nገንዘብ ለማውጣት ከታች ያለውን ዋሌት ይክፈቱ።`;
     const markup = buildWebAppInlineButton(
       lang === 'en' ? '💸 Open Wallet (Withdraw)' : '💸 ወጭ አድርግ / Wallet',
       'wallet'
@@ -347,7 +568,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
     awaitingPromoUsers.delete(tgUserId);
     const body =
       lang === 'en'
-        ? '🆘 AHADU BINGO Help\n\n• Tap "Play Bingo" to open the Mini App.\n• Choose any open Cartela number from 1–200.\n• Numbers 1–75 are called automatically with Amharic voice.\n• Use Wallet for Telebirr, CBE Birr, CBE Bank, or Abyssinia Bank.'
+        ? '🆘 AHADU BINGO Help\n\n• Tap "Play Bingo" to open the Mini App.\n• Choose any open Cartela number from 1–200.\n• Numbers 1–75 are called automatically with Amharic voice.\n• Use Wallet for Telebirr, CBE Birr, M-Pesa, or CBE Bank.'
         : '🆘 የአሃዱ ቢንጎ እርዳታ\n\n• "ቢንጎ ተጫወት" የሚለውን በመጫን ጨዋታውን ይክፈቱ።\n• ከ1–200 ያልተያዘ ካርቴላ ቁጥር ይምረጡ።\n• ቁጥሮች ከ1–75 በራስ-ሰር እና በአማርኛ ድምፅ ይጠራሉ።\n• በዋሌት ውስጥ ገቢ፣ ወጭ እና ታሪክ ማየት ይችላሉ።';
     await sendText(chatId, body, { reply_markup: buildReplyKeyboard(lang) });
     return;
@@ -454,7 +675,7 @@ export async function configureTelegramBot(): Promise<{
     const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
     const webhookRes = await callTelegramApi('setWebhook', {
       url: `${appUrl}/api/telegram/webhook`,
-      allowed_updates: ['message', 'callback_query'],
+      allowed_updates: ['message', 'callback_query', 'chat_member'],
       ...(secret ? { secret_token: secret } : {}),
     });
     webhookSet = webhookRes.ok;

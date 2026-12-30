@@ -1,0 +1,117 @@
+{
+  "p_1qmavxmsmy5s8c7x": {
+    "playerId": "p_1qmavxmsmy5s8c7x",
+    "balance": 20,
+    "totalDeposited": 0,
+    "totalWithdrawn": 0,
+    "totalWon": 0,
+    "welcomeBonusGranted": true,
+    "transactions": [
+      {
+        "id": "7cc674d2-2fc0-4a92-80c5-08b0644d2dc5",
+        "reference": "AH-BNS-AUUZP46AA",
+        "type": "PRIZE",
+        "status": "COMPLETED",
+        "amount": 20,
+        "balanceAfter": 20,
+        "method": "telebirr",
+        "account": "BONUS",
+        "note": "የእንኳን ደህና መጡ ቦነስ / Welcome Bonus (20 ETB)",
+        "createdAt": 1798645107301
+      }
+    ],
+    "updatedAt": 1798645107301
+  },
+  "p_8wztyov3myaayy5n": {
+    "playerId": "p_8wztyov3myaayy5n",
+    "balance": 20,
+    "totalDeposited": 0,
+    "totalWithdrawn": 0,
+    "totalWon": 0,
+    "welcomeBonusGranted": true,
+    "transactions": [
+      {
+        "id": "e2871749-56a2-4c51-95c8-99e01694e8c4",
+        "reference": "AH-BNS-AYY8085FC",
+        "type": "PRIZE",
+        "status": "COMPLETED",
+        "amount": 20,
+        "balanceAfter": 20,
+        "method": "telebirr",
+        "account": "BONUS",
+        "note": "የእንኳን ደህና መጡ ቦነስ / Welcome Bonus (20 ETB)",
+        "createdAt": 1798645298112
+      }
+    ],
+    "updatedAt": 1798645298111
+  },
+  "p_hltpx7bjmyab7q0x": {
+    "playerId": "p_hltpx7bjmyab7q0x",
+    "balance": 20,
+    "totalDeposited": 0,
+    "totalWithdrawn": 0,
+    "totalWon": 0,
+    "welcomeBonusGranted": true,
+    "transactions": [
+      {
+        "id": "cdac6d38-e452-4fc9-8bbc-cc70e089ca08",
+        "reference": "AH-BNS-B7Q2RAE0A",
+        "type": "PRIZE",
+        "status": "COMPLETED",
+        "amount": 20,
+        "balanceAfter": 20,
+        "method": "telebirr",
+        "account": "BONUS",
+        "note": "የእንኳን ደህና መጡ ቦነስ / Welcome Bonus (20 ETB)",
+        "createdAt": 1798645707459
+      }
+    ],
+    "updatedAt": 1798645707459
+  },
+  "p_zz0tsqj5myabbte9": {
+    "playerId": "p_zz0tsqj5myabbte9",
+    "balance": 20,
+    "totalDeposited": 0,
+    "totalWithdrawn": 0,
+    "totalWon": 0,
+    "welcomeBonusGranted": true,
+    "transactions": [
+      {
+        "id": "9ced7aa4-3c01-4c3e-bcd1-c6adf462e9a9",
+        "reference": "AH-BNS-BBTG3CF46",
+        "type": "PRIZE",
+        "status": "COMPLETED",
+        "amount": 20,
+        "balanceAfter": 20,
+        "method": "telebirr",
+        "account": "BONUS",
+        "note": "የእንኳን ደህና መጡ ቦነስ / Welcome Bonus (20 ETB)",
+        "createdAt": 1798645898452
+      }
+    ],
+    "updatedAt": 1798645898450
+  },
+  "p_51ii7p8imyabm2o7": {
+    "playerId": "p_51ii7p8imyabm2o7",
+    "balance": 20,
+    "totalDeposited": 0,
+    "totalWithdrawn": 0,
+    "totalWon": 0,
+    "welcomeBonusGranted": true,
+    "transactions": [
+      {
+        "id": "1dcf6c4c-29a0-441e-b289-a199978e152a",
+        "reference": "AH-BNS-BM2PW8F58",
+        "type": "PRIZE",
+        "status": "COMPLETED",
+        "amount": 20,
+        "balanceAfter": 20,
+        "method": "telebirr",
+        "account": "BONUS",
+        "note": "የእንኳን ደህና መጡ ቦነስ / Welcome Bonus (20 ETB)",
+        "createdAt": 1798646377028
+      }
+    ],
+    "updatedAt": 1798646377027
+  }
+}

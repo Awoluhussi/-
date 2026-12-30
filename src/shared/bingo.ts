@@ -171,28 +171,28 @@ const AMHARIC_LETTERS: Record<BingoLetter, string> = {
 const AMHARIC_UNITS: Record<number, string> = {
   1: 'አንድ',
   2: 'ሁለት',
-  3: 'ሶስት',
+  3: 'ሦስት',
   4: 'አራት',
   5: 'አምስት',
   6: 'ስድስት',
   7: 'ሰባት',
   8: 'ስምንት',
   9: 'ዘጠኝ',
-  10: 'አስር',
-  11: 'አስራ አንድ',
-  12: 'አስራ ሁለት',
-  13: 'አስራ ሶስት',
-  14: 'አስራ አራት',
-  15: 'አስራ አምስት',
-  16: 'አስራ ስድስት',
-  17: 'አስራ ሰባት',
-  18: 'አስራ ስምንት',
-  19: 'አስራ ዘጠኝ',
+  10: 'አሥር',
+  11: 'አሥራ አንድ',
+  12: 'አሥራ ሁለት',
+  13: 'አሥራ ሦስት',
+  14: 'አሥራ አራት',
+  15: 'አሥራ አምስት',
+  16: 'አሥራ ስድስት',
+  17: 'አሥራ ሰባት',
+  18: 'አሥራ ስምንት',
+  19: 'አሥራ ዘጠኝ',
 };
 
 const AMHARIC_TENS: Record<number, string> = {
   20: 'ሃያ',
-  30: 'ሰላሳ',
+  30: 'ሠላሳ',
   40: 'አርባ',
   50: 'ሃምሳ',
   60: 'ስልሳ',
@@ -213,9 +213,74 @@ export function getAmharicCallPhrase(n: number): string {
   return `${AMHARIC_LETTERS[letter]} ${numberToAmharic(n)}`;
 }
 
+export function getAmharicSpokenPhrase(n: number): string {
+  const letter = getLetterForNumber(n);
+  return `${AMHARIC_LETTERS[letter]}፣ ${numberToAmharic(n)}!`;
+}
+
 export function getAmharicLetter(letter: BingoLetter): string {
   return AMHARIC_LETTERS[letter];
 }
+
+export type AmharicVoiceId = 'Puck' | 'Kore' | 'Charon' | 'Zephyr';
+
+export interface AmharicVoiceOption {
+  id: AmharicVoiceId;
+  labelAm: string;
+  descAm: string;
+  gender: 'male' | 'female';
+  style: string;
+}
+
+export const DEFAULT_AMHARIC_VOICE: AmharicVoiceId = 'Kore';
+
+export const AMHARIC_VOICES: AmharicVoiceOption[] = [
+  {
+    id: 'Kore',
+    labelAm: 'ሰላም',
+    descAm: 'ሞቅ ያለና ጥርት ያለ (ሴት)',
+    gender: 'female',
+    style:
+      'Warm, bright, crystal-clear native Ethiopian Amharic female bingo announcer from Addis Ababa, speaking smoothly with joyful confidence, steady pace, and natural authentic Amharic pronunciation',
+  },
+  {
+    id: 'Zephyr',
+    labelAm: 'ሃና',
+    descAm: 'ብሩህና ፈጣን (ሴት)',
+    gender: 'female',
+    style:
+      'Lively, cheerful, upbeat native Ethiopian Amharic young female host calling bingo numbers with sparkling energy and crisp natural Addis Ababa pronunciation',
+  },
+  {
+    id: 'Puck',
+    labelAm: 'ናሆም',
+    descAm: 'ሕያው የቢንጎ MC (ወንድ)',
+    gender: 'male',
+    style:
+      'Charismatic, energetic native Ethiopian Amharic bingo hall MC from Addis Ababa, speaking with joyful excitement, crisp authentic Amharic pronunciation, and smooth steady rhythm',
+  },
+  {
+    id: 'Charon',
+    labelAm: 'ዳዊት',
+    descAm: 'ጥልቅ የሬዲዮ ድምፅ (ወንድ)',
+    gender: 'male',
+    style:
+      'Deep, smooth, velvety native Ethiopian Amharic radio host voice announcing bingo numbers with calm excitement, clear pauses, and rich resonance',
+  },
+];
+
+export function isValidAmharicVoice(value: unknown): value is AmharicVoiceId {
+  return value === 'Puck' || value === 'Kore' || value === 'Charon' || value === 'Zephyr';
+}
+
+export function getAmharicVoiceOption(id: AmharicVoiceId): AmharicVoiceOption {
+  return AMHARIC_VOICES.find((v) => v.id === id) ?? AMHARIC_VOICES[0];
+}
+
+export const AMHARIC_EVENT_PHRASES = {
+  start: 'አሃዱ ቢንጎ ተጀምሯል! ለሁላችሁም መልካም ዕድል!',
+  winner: 'ቢንጎ! ቢንጎ! እንኳን ደስ አላችሁ!',
+} as const;
 
 export const WIN_PATTERN_LABELS: Record<WinPattern, { en: string; am: string }> = {
   LINE: { en: 'Any Line', am: 'መስመር (አግድም/ቁም/ሰያፍ)' },
